@@ -3,7 +3,7 @@ Unit tests for taf.FTX.FTX_Metadata — column definitions, cleansers,
 renames, and the selectDataElements / finalFormatter methods.
 """
 
-
+import pytest
 
 # ===========================================================================
 # Constants & Fixtures
