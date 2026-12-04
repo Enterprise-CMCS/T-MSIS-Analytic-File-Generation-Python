@@ -49,6 +49,7 @@ class MCP_Runner(TAF_Runner):
         from taf.MCP.MCP05 import MCP05
         from taf.MCP.MCP06 import MCP06
         from taf.MCP.MCP07 import MCP07
+        from taf.MCP.MCP10 import MCP10
 
         MCP01(self).create()
         MCP02(self).create()
@@ -56,6 +57,7 @@ class MCP_Runner(TAF_Runner):
         MCP04(self).create()
         MCP05(self).create()
         MCP06(self).create()
+        MCP10(self).create()
         MCP07(self).create()
 
         MCP03(self).build(self)
