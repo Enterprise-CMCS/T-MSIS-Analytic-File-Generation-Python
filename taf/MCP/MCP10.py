@@ -3,10 +3,6 @@ from taf.MCP.MCP import MCP
 
 class MCP10(MCP):
     """MDA-1570: select one MCR00010 identifier record per base plan.
-
-    Draft implements the supplied Step 10. MCP_016 output cleaning rules
-    must be reviewed before release; no invalid-type filtering is inferred.
-    Effective/end dates remain source dates for screening and ranking.
     """
 
     def process_10_identifiers(self, runtbl, outtbl, source_table=None):
