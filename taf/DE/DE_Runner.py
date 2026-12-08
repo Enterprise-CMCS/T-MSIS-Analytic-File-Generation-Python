@@ -1,3 +1,6 @@
+import ast
+import re
+
 from taf.TAF_Runner import TAF_Runner
 
 
@@ -27,6 +30,14 @@ class DE_Runner(TAF_Runner):
                          run_stats_only)
 
         self.run_stats_only = self.__forceBool__(run_stats_only)
+
+        # Keep the multiple-state rule local to ADE. The shared TAF_Runner
+        # still applies its existing logic to monthly and other TAF job types.
+        # Parse the widget strings into lists so we can count the selected states
+        # and validate that state-specific ADE runs have matching run IDs.
+        self.ade_state_codes = self._parse_parameter_list(state_code, "state_code")
+        self.ade_run_ids = self._parse_parameter_list(run_id, "run_id")
+        self._configure_ade_execution_scope()
 
         #  - REPORTING_PERIOD: Date value from which we will take the last 4 characters to determine year
     #                      (read from job control table)
@@ -70,6 +81,83 @@ class DE_Runner(TAF_Runner):
         self.PYEAR2 = self.YEAR - 2
         self.FYEAR = self.YEAR + 1
         self.PYEARS = []
+
+    @staticmethod
+    def _parse_parameter_list(value, parameter_name):
+        # Databricks widgets can pass a single value or a comma-separated
+        # collection. Normalize either form into a list for consistent handling.
+        if value is None:
+            return []
+
+        raw_value = str(value).strip()
+        if not raw_value:
+            return []
+
+        try:
+            # Safely parse quoted values and tuple/list representations without
+            # using eval() on a widget parameter.
+            parsed_value = ast.literal_eval(raw_value)
+        except (ValueError, SyntaxError):
+            # Fall back to splitting plain comma-separated widget input, such as
+            # 40,66, where the values are not wrapped in a tuple or list.
+            cleaned_value = raw_value.strip().strip("()[]")
+            parsed_value = [
+                item.strip().strip("\\\"' ")
+                for item in cleaned_value.split(",")
+                if item.strip().strip("\\\"' ")
+            ]
+
+        # A scalar widget value becomes a one-item list; collections are
+        # converted directly. Keep values as strings because state codes can
+        # contain leading zeroes.
+        if isinstance(parsed_value, (tuple, list, set)):
+            values = list(parsed_value)
+        else:
+            values = [parsed_value]
+
+        return [
+            str(item).strip().strip("\\\"' ")
+            for item in values
+            if item is not None and str(item).strip().strip("\\\"' ")
+        ]
+
+    def _configure_ade_execution_scope(self):
+        # The ADE acceptance rule is count-based: 1-53 selected states means
+        # state-specific execution; 54 or more means a national execution.
+        # This avoids treating a multi-state string as national just because
+        # the text representation is longer than four characters.
+        state_count = len(self.ade_state_codes)
+        self.national_run = 1 if state_count >= 54 else 0
+
+        # For state-specific runs, validate both the state-code format and the
+        # one-to-one positional relationship between state codes and run IDs.
+        if 1 <= state_count <= 53:
+            invalid_states = [
+                state for state in self.ade_state_codes
+                if not re.fullmatch(r"\d{2}", state)
+            ]
+            if invalid_states:
+                raise ValueError(
+                    "ADE state-specific execution requires two-digit state "
+                    f"codes. Invalid value(s): {invalid_states}"
+                )
+
+            if len(self.ade_run_ids) != state_count:
+                raise ValueError(
+                    "ADE state-specific execution requires exactly one run ID "
+                    "for each state code. "
+                    f"Received {state_count} state code(s) and "
+                    f"{len(self.ade_run_ids)} run ID(s)."
+                )
+
+    def _ade_state_filter_sql(self):
+        # National runs must not be restricted to a subset of states. For
+        # state-specific ADE runs, build a SQL predicate from the selected
+        # state codes so source metadata is limited to those states.
+        if self.national_run or not self.ade_state_codes:
+            return ""
+        state_values = ", ".join(f"'{state}'" for state in self.ade_state_codes)
+        return f"b.submtg_state_cd IN ({state_values})"
 
     def init(self):
         """
@@ -291,10 +379,26 @@ class DE_Runner(TAF_Runner):
                 ) b ON a.da_run_id = b.da_run_id
         """
 
-        if self.ST_FILTER().count("ALL"):
+        # Limit ADE source records to the selected states for state-specific
+        # runs. Since max_run_id() is called for current-year monthly sources
+        # and prior-year DE lookback sources, the same ADE scope is applied to
+        # each of those views. Other runner classes are not affected.
+        ade_state_filter = self._ade_state_filter_sql()
+        if ade_state_filter:
             z += f"""
-                 WHERE {self.ST_FILTER()}
-                 """
+                 WHERE {ade_state_filter}
+            """
+
+        if self.ST_FILTER().count("ALL"):
+            if ade_state_filter:
+                z += f"""
+                     AND {self.ST_FILTER()}
+                """
+            else:
+                z += f"""
+                     WHERE {self.ST_FILTER()}
+                """
+
         z += f"""
             GROUP BY a.{file}_fil_dt
                 ,b.submtg_state_cd
@@ -436,4 +540,4 @@ class DE_Runner(TAF_Runner):
 #   CC0 or use of the Work.
 
 # For more information, please see
-# <http://creativecommons.org/publicdomain/zero/1.0/>elg00005
+# <http://creativecommons.org/publicdomain/zero/1.0/>
