@@ -54,6 +54,7 @@ EXPECTED_SCHEMA = {
     None: "dc_prod_data_sources_catalog.tmsis",
     "prod": "dc_prod_data_sources_catalog.tmsis",
     "val": "dc_val_tmsis_ce_test_data_catalog.tmsis",
+    "synth": "dc_val_taf_synth_catalog.tmsis",
 }
 
 
@@ -83,6 +84,7 @@ def test_catalog_map():
     assert RUN_ENVIRONMENT_CATALOGS == {
         "prod": "dc_prod_data_sources_catalog",
         "val": "dc_val_tmsis_ce_test_data_catalog",
+        "synth": "dc_val_taf_synth_catalog",
     }
 
 
@@ -99,18 +101,19 @@ def test_missing_value_means_default(value):
 @pytest.mark.parametrize("value,expected", [
     ("prod", "prod"), ("PROD", "prod"), (" Prod ", "prod"),
     ("val", "val"), ("VAL", "val"), (" Val\n", "val"),
+    ("synth", "synth"), ("SYNTH", "synth"), (" Synth ", "synth"),
 ])
 def test_value_is_normalized(value, expected):
     assert resolve_run_environment(value) == expected
 
 
-@pytest.mark.parametrize("value", ["dev", "production", "validation", "prod;drop", "dc_prod_data_sources_catalog", 1])
+@pytest.mark.parametrize("value", ["dev", "production", "validation", "prod;drop", "dc_prod_data_sources_catalog", "synthetic", 1])
 def test_invalid_value_raises(value):
     with pytest.raises(ValueError, match="Invalid run_environment"):
         resolve_run_environment(value)
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val"])
+@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
 def test_resolve_tmsis_schema(env):
     assert resolve_tmsis_schema(env) == EXPECTED_SCHEMA[env]
 
@@ -130,7 +133,7 @@ def test_runner_signature_has_optional_run_environment(file_type):
     assert params["run_environment"].default is None
 
 
-@pytest.mark.parametrize("env", [None, "", "prod", "val", "VAL"])
+@pytest.mark.parametrize("env", [None, "", "prod", "val", "VAL", "synth", "SYNTH"])
 @pytest.mark.parametrize("file_type", sorted(RUNNERS))
 def test_runner_sets_tmsis_schema(file_type, env):
     runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment=env)
@@ -152,13 +155,13 @@ def test_runner_rejects_invalid_run_environment(file_type):
         runner_class(file_type)(*LEGACY_ARGS, run_environment="dev")
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val"])
+@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
 def test_ssn_ind_reads_selected_catalog(env):
     sql = runner_class("BSF")(*LEGACY_ARGS, run_environment=env).ssn_ind()
     assert f"from {EXPECTED_SCHEMA[env]}.tmsis_fhdr_rec_elgblty" in sql
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val"])
+@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
 def test_fetch_combined_list_reads_selected_catalog(env, monkeypatch):
     captured = []
 

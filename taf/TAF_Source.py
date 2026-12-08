@@ -7,14 +7,18 @@ It does not change where TAF output is written (that is da_schema).
     run_environment = None / ""  -> DEFAULT_TMSIS_SCHEMA (same as prod; unchanged behavior)
     run_environment = "prod"     -> "<prod catalog>.tmsis"
     run_environment = "val"      -> "<val catalog>.tmsis"
+    run_environment = "synth"    -> "<synth catalog>.tmsis"
 """
 import re
 
-# prod: production T-MSIS data
-# val:  non-production T-MSIS test data (full tmsis schema, incl. community engagement)
+# prod:  production T-MSIS data
+# val:   non-production T-MSIS test data (full tmsis schema, incl. community engagement)
+# synth: synthetic T-MSIS data; note tmsis_clm_dx_ip/lt/rx are absent so IP, LT and RX
+#        file types cannot run against this catalog
 RUN_ENVIRONMENT_CATALOGS = {
     "prod": "dc_prod_data_sources_catalog",
     "val": "dc_val_tmsis_ce_test_data_catalog",
+    "synth": "dc_val_taf_synth_catalog",
 }
 
 TMSIS_SCHEMA_NAME = "tmsis"
@@ -26,7 +30,7 @@ _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def resolve_run_environment(run_environment=None):
-    """Return the normalized run_environment ('prod'/'val'), or None when not supplied."""
+    """Return the normalized run_environment ('prod'/'val'/'synth'), or None when not supplied."""
     if run_environment is None:
         return None
     env = str(run_environment).strip().lower()

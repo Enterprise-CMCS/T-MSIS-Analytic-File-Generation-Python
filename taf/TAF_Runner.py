@@ -34,8 +34,9 @@ class TAF_Runner():
                 state_code (str): Comma-separated list of T-MSIS state code(s) values to include
                 run_id (str): Comma-separated list of T-MSIS run identifier(s) values to include
                 job_id (int): Final data will use this for da_run_id
-                run_environment (str): Optional. 'prod' or 'val' selects the catalog T-MSIS input is read from.
+                run_environment (str): Optional. 'prod', 'val' or 'synth' selects the catalog T-MSIS input is read from.
                     Empty/None keeps the default (taf.TAF_Source.DEFAULT_TMSIS_SCHEMA).
+                    Note: 'synth' cannot run IP, LT or RX (tmsis_clm_dx_ip/lt/rx are absent).
 
             Returns:
                 None
