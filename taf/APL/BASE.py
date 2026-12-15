@@ -94,7 +94,59 @@ class BASE(APL):
             "OPRTG_AUTHRTY_1932A_1915K_IND",
             "OPRTG_AUTHRTY_1915BK_CONC_IND",
             "OPRTG_AUTHRTY_1115_1915K_IND",
+            "MC_PLAN_OTHR_ID_TYPE_01",
+            "MC_PLAN_OTHR_ID_TYPE_02",
+            "MC_PLAN_OTHR_ID_TYPE_03",
+            "MC_PLAN_OTHR_ID_01",
+            "MC_PLAN_OTHR_ID_02",
+            "MC_PLAN_OTHR_ID_03",
         ]
+
+    # MDA-1567: number of annual Managed Care Plan T-MSIS Tax Identifier slots
+    TAX_ID_SLOTS = 3
+
+    def create_tax_id_arrays(self):
+        """
+        MDA-1567: build the annual Managed Care Plan T-MSIS Tax Identifier arrays
+        (MC_PLAN_OTHR_ID_TYPE_01-03 / MC_PLAN_OTHR_ID_01-03) from the monthly TAF MCP files.
+        Each unique type/ID pair reported in any month is kept once, sorted by type then ID,
+        and loaded into the annual slots so a type and its ID always share the same index.
+        """
+
+        # TaxId0: unique type/ID pairs from every monthly MCP record for the year
+        z = f"""
+            create or replace temporary view TaxId0 as
+            select distinct SUBMTG_STATE_CD, MC_PLAN_ID,
+                   MC_PLAN_OTHR_ID_TYPE, MC_PLAN_OTHR_ID
+            from ({self.all_monthly_segments(filet='MCP', files='mcp')}) src
+            where MC_PLAN_OTHR_ID_TYPE is not null or MC_PLAN_OTHR_ID is not null
+            """
+        self.apl.append(type(self).__name__, z)
+
+        # TaxId1: _ndx sets the annual array index for each pair
+        z = f"""
+            create or replace temporary view TaxId1 as
+            select SUBMTG_STATE_CD, MC_PLAN_ID,
+                   MC_PLAN_OTHR_ID_TYPE, MC_PLAN_OTHR_ID,
+                   row_number() over (
+                       partition by SUBMTG_STATE_CD, MC_PLAN_ID
+                       order by MC_PLAN_OTHR_ID_TYPE asc nulls last,
+                                MC_PLAN_OTHR_ID asc nulls last
+                   ) as _ndx
+            from TaxId0
+            """
+        self.apl.append(type(self).__name__, z)
+
+        # TaxId_Array: new annual arrays to join to base
+        z = f"""
+            create or replace temporary view TaxId_Array as
+            select SUBMTG_STATE_CD, MC_PLAN_ID
+                    { APL.map_arrayvars(varnm='MC_PLAN_OTHR_ID_TYPE', N=self.TAX_ID_SLOTS + 1) }
+                    { APL.map_arrayvars(varnm='MC_PLAN_OTHR_ID', N=self.TAX_ID_SLOTS + 1) }
+            from TaxId1
+            group by SUBMTG_STATE_CD, MC_PLAN_ID
+            """
+        self.apl.append(type(self).__name__, z)
 
     def create(self):
         """
@@ -283,6 +335,9 @@ class BASE(APL):
             """
         self.apl.append(type(self).__name__, z)
 
+        # MDA-1567: annual Managed Care Plan T-MSIS Tax Identifier arrays
+        self.create_tax_id_arrays()
+
         # find effective dates for contract that are continuous in earlier periods
         # with the record that has the last and or best MC_CNTRCT_END_DT
 
@@ -414,9 +469,17 @@ class BASE(APL):
                         ,ACRDTN_ORG_END_DT_03
                         ,ACRDTN_ORG_END_DT_04
                         ,ACRDTN_ORG_END_DT_05
+                        ,t.MC_PLAN_OTHR_ID_TYPE_01
+                        ,t.MC_PLAN_OTHR_ID_TYPE_02
+                        ,t.MC_PLAN_OTHR_ID_TYPE_03
+                        ,t.MC_PLAN_OTHR_ID_01
+                        ,t.MC_PLAN_OTHR_ID_02
+                        ,t.MC_PLAN_OTHR_ID_03
                     from base_pl_{self.year} a
                         left join
                         Accreditation_Array c on a.SUBMTG_STATE_CD = c.SUBMTG_STATE_CD and a.MC_PLAN_ID = c.MC_PLAN_ID
+                        left join
+                        TaxId_Array t on a.SUBMTG_STATE_CD = t.SUBMTG_STATE_CD and a.MC_PLAN_ID = t.MC_PLAN_ID
                         left join
                         (select SUBMTG_STATE_CD, MC_PLAN_ID, cont_rank, new_beginning
                             from selected_cntrct_dt) b
