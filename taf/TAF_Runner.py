@@ -6,7 +6,7 @@ from pyspark.sql import SparkSession
 from datetime import datetime
 from taf.TAF_Metadata import TAF_Metadata
 from taf import __version__
-from taf.TAF_Source import resolve_run_environment, resolve_tmsis_schema
+from taf.TAF_Source import PROD_ELIGIBILITY_CATALOG, resolve_run_environment, resolve_tmsis_schema
 
 
 class TAF_Runner():
@@ -15,6 +15,10 @@ class TAF_Runner():
     """
 
     PERFORMANCE = 11
+
+    # Catalog this runner's T-MSIS reads used in production before run_environment existed.
+    # None means taf.TAF_Source.RUN_ENVIRONMENT_CATALOGS['prod']. BSF_Runner and DE_Runner override it.
+    PROD_TMSIS_CATALOG = None
 
     def __init__(self,
                  da_schema: str,
@@ -35,7 +39,8 @@ class TAF_Runner():
                 run_id (str): Comma-separated list of T-MSIS run identifier(s) values to include
                 job_id (int): Final data will use this for da_run_id
                 run_environment (str): Optional. 'prod', 'val' or 'synth' selects the catalog T-MSIS input is read from.
-                    Empty/None keeps the default (taf.TAF_Source.DEFAULT_TMSIS_SCHEMA).
+                    Empty/None is the same as 'prod': each read uses the catalog it used before this
+                    parameter existed (see taf.TAF_Source).
                     Note: 'synth' cannot run IP, LT or RX (tmsis_clm_dx_ip/lt/rx are absent).
 
             Returns:
@@ -65,7 +70,9 @@ class TAF_Runner():
 
         # Source of T-MSIS input data (independent of DA_SCHEMA, which is where output is written)
         self.RUN_ENVIRONMENT = resolve_run_environment(run_environment)
-        self.TMSIS_SCHEMA = resolve_tmsis_schema(self.RUN_ENVIRONMENT)
+        self.TMSIS_SCHEMA = resolve_tmsis_schema(self.RUN_ENVIRONMENT, self.PROD_TMSIS_CATALOG)
+        # Eligibility file-header reads shared by every runner (fetch_combined_list, ssn_ind)
+        self.TMSIS_ELIG_SCHEMA = resolve_tmsis_schema(self.RUN_ENVIRONMENT, PROD_ELIGIBILITY_CATALOG)
 
         self.reporting_period_parameter = reporting_period
         self.reporting_period = datetime.strptime(reporting_period, '%Y-%m-%d')
@@ -129,6 +136,7 @@ class TAF_Runner():
         print('DA_SCHEMA:\t' + str(self.DA_SCHEMA))
         print('RUN_ENVIRONMENT:\t' + str(self.RUN_ENVIRONMENT))
         print('TMSIS_SCHEMA:\t' + str(self.TMSIS_SCHEMA))
+        print('TMSIS_ELIG_SCHEMA:\t' + str(self.TMSIS_ELIG_SCHEMA))
         print('COMBINED_LIST:\t' + str(self.combined_list))
 
     def get_link_key(self):
@@ -250,7 +258,7 @@ class TAF_Runner():
                 submtg_state_cd,
                 max(tmsis_run_id) as tmsis_run_id
             from
-                {self.TMSIS_SCHEMA}.tmsis_fhdr_rec_elgblty
+                {self.TMSIS_ELIG_SCHEMA}.tmsis_fhdr_rec_elgblty
             where tmsis_actv_ind = true and
                 tmsis_rptg_prd is not null and
                 tot_rec_cnt > 0 and
@@ -294,7 +302,7 @@ class TAF_Runner():
         return f"""
                 create or replace temporary view ssn_ind as
                 select distinct submtg_state_cd, ssn_ind
-                from {self.TMSIS_SCHEMA}.tmsis_fhdr_rec_elgblty
+                from {self.TMSIS_ELIG_SCHEMA}.tmsis_fhdr_rec_elgblty
                 where tmsis_actv_ind = true
                     and tmsis_rptg_prd is not null
                     and tot_rec_cnt > 0

@@ -26,8 +26,11 @@ for _name in [m for m in sys.modules if m == "taf" or m.startswith("taf.")]:
 from taf import TAF_Source  # noqa: E402
 from taf.TAF_Metadata import TAF_Metadata  # noqa: E402
 from taf.TAF_Source import (  # noqa: E402
+    DEFAULT_ELIGIBILITY_TMSIS_SCHEMA,
     DEFAULT_TMSIS_SCHEMA,
+    PROD_ELIGIBILITY_CATALOG,
     RUN_ENVIRONMENT_CATALOGS,
+    is_prod_dc,
     resolve_run_environment,
     resolve_tmsis_schema,
 )
@@ -53,9 +56,47 @@ LEGACY_ARGS = ("taf_python", "2022-02-28", "'05'", "'4863'", 99999, "P1")
 EXPECTED_SCHEMA = {
     None: "dc_prod_data_sources_catalog.tmsis",
     "prod": "dc_prod_data_sources_catalog.tmsis",
+    "prod_dc": "dc_prod_data_sources_catalog.tmsis",
     "val": "dc_val_tmsis_ce_test_data_catalog.tmsis",
     "synth": "dc_val_taf_synth_catalog.tmsis",
 }
+
+# Catalog each runner read prod T-MSIS data from in the taf-10.0 wheel before run_environment existed
+# (hardcoded there: BSF in taf/BSF/ELG.py, DE in DE_Runner; the claims, MCP and PRV runners elsewhere).
+# APL, APR and UP read no T-MSIS tables directly.
+LEGACY_PROD_CATALOG = {
+    "BSF": "dc_val_tmsis_pyspark_catalog",
+    "DE": "dc_val_tmsis_pyspark_catalog",
+    "FTX": "dc_prod_data_sources_catalog",
+    "IP": "dc_prod_data_sources_catalog",
+    "LT": "dc_prod_data_sources_catalog",
+    "MCP": "dc_prod_data_sources_catalog",
+    "OT": "dc_prod_data_sources_catalog",
+    "PRV": "dc_prod_data_sources_catalog",
+    "RX": "dc_prod_data_sources_catalog",
+}
+
+# The shared eligibility file-header reads (TAF_Runner.fetch_combined_list / ssn_ind) used this catalog
+LEGACY_ELIG_CATALOG = "dc_val_tmsis_pyspark_catalog"
+
+
+def expected_schema(file_type, env_key):
+    """Expected TMSIS_SCHEMA for a runner: prod/default keep the runner's legacy catalog."""
+    if env_key in (None, "prod"):
+        return f"{LEGACY_PROD_CATALOG.get(file_type, 'dc_prod_data_sources_catalog')}.tmsis"
+    return EXPECTED_SCHEMA[env_key]
+
+
+def is_bsf_de_legacy_split(env_key):
+    """True when BSF/DE route differently from other runners (only for prod/default)."""
+    return env_key in (None, "prod")
+
+
+def expected_elig_schema(env_key):
+    """Expected TMSIS_ELIG_SCHEMA (shared eligibility header reads) for any runner."""
+    if env_key in (None, "prod"):
+        return f"{LEGACY_ELIG_CATALOG}.tmsis"
+    return EXPECTED_SCHEMA[env_key]  # prod_dc -> dc_prod_data_sources_catalog; val/synth -> their catalog
 
 
 def runner_class(file_type):
@@ -83,6 +124,7 @@ def test_default_matches_previous_hardcoded_source():
 def test_catalog_map():
     assert RUN_ENVIRONMENT_CATALOGS == {
         "prod": "dc_prod_data_sources_catalog",
+        "prod_dc": "dc_prod_data_sources_catalog",
         "val": "dc_val_tmsis_ce_test_data_catalog",
         "synth": "dc_val_taf_synth_catalog",
     }
@@ -90,6 +132,27 @@ def test_catalog_map():
 
 def test_default_is_same_as_prod():
     assert resolve_tmsis_schema(None) == resolve_tmsis_schema("prod")
+    assert resolve_tmsis_schema(None, PROD_ELIGIBILITY_CATALOG) == resolve_tmsis_schema("prod", PROD_ELIGIBILITY_CATALOG)
+
+
+def test_eligibility_catalog_matches_legacy_source():
+    assert PROD_ELIGIBILITY_CATALOG == LEGACY_ELIG_CATALOG
+    assert DEFAULT_ELIGIBILITY_TMSIS_SCHEMA == "dc_val_tmsis_pyspark_catalog.tmsis"
+
+
+@pytest.mark.parametrize("env", [None, "", "prod", "PROD"])
+def test_prod_catalog_applies_to_prod_and_default(env):
+    assert resolve_tmsis_schema(env, "dc_val_tmsis_pyspark_catalog") == "dc_val_tmsis_pyspark_catalog.tmsis"
+
+
+@pytest.mark.parametrize("env", ["val", "synth"])
+def test_prod_catalog_ignored_for_val_and_synth(env):
+    assert resolve_tmsis_schema(env, "dc_val_tmsis_pyspark_catalog") == EXPECTED_SCHEMA[env]
+
+
+def test_bad_prod_catalog_raises():
+    with pytest.raises(ValueError, match="not a valid identifier"):
+        resolve_tmsis_schema(None, "bad-catalog; select 1")
 
 
 @pytest.mark.parametrize("value", [None, "", "   "])
@@ -113,7 +176,56 @@ def test_invalid_value_raises(value):
         resolve_run_environment(value)
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
+# ---------------------------------------------------------------- prod_dc
+
+def test_prod_dc_resolves_to_prod_dc():
+    assert resolve_run_environment("prod_dc") == "prod_dc"
+    assert resolve_run_environment("PROD_DC") == "prod_dc"
+    assert resolve_run_environment(" prod_dc ") == "prod_dc"
+
+
+def test_is_prod_dc():
+    assert is_prod_dc("prod_dc") is True
+    assert is_prod_dc("PROD_DC") is True
+    assert is_prod_dc("prod") is False
+    assert is_prod_dc(None) is False
+    assert is_prod_dc("") is False
+
+
+def test_prod_dc_resolves_to_dc_prod_data_sources_for_all_runners():
+    """prod_dc must route every runner including BSF and DE to dc_prod_data_sources_catalog."""
+    for file_type in sorted(RUNNERS):
+        runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod_dc")
+        assert runner.TMSIS_SCHEMA == "dc_prod_data_sources_catalog.tmsis", (
+            f"{file_type}: expected dc_prod_data_sources_catalog.tmsis, got {runner.TMSIS_SCHEMA}"
+        )
+        assert runner.TMSIS_ELIG_SCHEMA == "dc_prod_data_sources_catalog.tmsis", (
+            f"{file_type}: expected dc_prod_data_sources_catalog.tmsis ELIG, got {runner.TMSIS_ELIG_SCHEMA}"
+        )
+
+
+def test_prod_dc_differs_from_prod_for_bsf_and_de():
+    """prod_dc and prod must differ for BSF and DE (which use the pyspark catalog for prod)."""
+    for file_type in ("BSF", "DE"):
+        prod_runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod")
+        prod_dc_runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod_dc")
+        assert prod_runner.TMSIS_SCHEMA == "dc_val_tmsis_pyspark_catalog.tmsis"
+        assert prod_dc_runner.TMSIS_SCHEMA == "dc_prod_data_sources_catalog.tmsis"
+
+
+def test_prod_dc_same_as_prod_for_non_bsf_de():
+    """For all runners other than BSF and DE, prod_dc and prod route to the same catalog."""
+    for file_type in sorted(r for r in RUNNERS if r not in ("BSF", "DE")):
+        if file_type not in LEGACY_PROD_CATALOG:
+            continue  # APL, APR, UP read no T-MSIS tables directly
+        prod_runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod")
+        prod_dc_runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod_dc")
+        assert prod_runner.TMSIS_SCHEMA == prod_dc_runner.TMSIS_SCHEMA, (
+            f"{file_type}: prod={prod_runner.TMSIS_SCHEMA}, prod_dc={prod_dc_runner.TMSIS_SCHEMA}"
+        )
+
+
+@pytest.mark.parametrize("env", [None, "prod", "prod_dc", "val", "synth"])
 def test_resolve_tmsis_schema(env):
     assert resolve_tmsis_schema(env) == EXPECTED_SCHEMA[env]
 
@@ -133,20 +245,29 @@ def test_runner_signature_has_optional_run_environment(file_type):
     assert params["run_environment"].default is None
 
 
-@pytest.mark.parametrize("env", [None, "", "prod", "val", "VAL", "synth", "SYNTH"])
+@pytest.mark.parametrize("env", [None, "", "prod", "prod_dc", "val", "VAL", "synth", "SYNTH"])
 @pytest.mark.parametrize("file_type", sorted(RUNNERS))
 def test_runner_sets_tmsis_schema(file_type, env):
     runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment=env)
     key = resolve_run_environment(env)
     assert runner.RUN_ENVIRONMENT == key
-    assert runner.TMSIS_SCHEMA == EXPECTED_SCHEMA[key]
+    assert runner.TMSIS_SCHEMA == expected_schema(file_type, key)
+    assert runner.TMSIS_ELIG_SCHEMA == expected_elig_schema(key)
     assert runner.DA_SCHEMA == "taf_python"  # output location is unaffected
 
 
 @pytest.mark.parametrize("file_type", sorted(RUNNERS))
 def test_runner_legacy_positional_call_unchanged(file_type):
     runner = runner_class(file_type)(*LEGACY_ARGS)
-    assert runner.TMSIS_SCHEMA == DEFAULT_TMSIS_SCHEMA
+    assert runner.TMSIS_SCHEMA == expected_schema(file_type, None)
+    assert runner.TMSIS_ELIG_SCHEMA == f"{LEGACY_ELIG_CATALOG}.tmsis"
+
+
+@pytest.mark.parametrize("file_type", sorted(LEGACY_PROD_CATALOG))
+def test_default_reads_same_catalog_as_legacy_wheel(file_type):
+    """Blank run_environment must read exactly the catalog the pre-MDA-3053 wheel read."""
+    runner = runner_class(file_type)(*LEGACY_ARGS)
+    assert runner.TMSIS_SCHEMA.split(".")[0] == LEGACY_PROD_CATALOG[file_type]
 
 
 @pytest.mark.parametrize("file_type", sorted(RUNNERS))
@@ -155,13 +276,13 @@ def test_runner_rejects_invalid_run_environment(file_type):
         runner_class(file_type)(*LEGACY_ARGS, run_environment="dev")
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
+@pytest.mark.parametrize("env", [None, "prod", "prod_dc", "val", "synth"])
 def test_ssn_ind_reads_selected_catalog(env):
     sql = runner_class("BSF")(*LEGACY_ARGS, run_environment=env).ssn_ind()
-    assert f"from {EXPECTED_SCHEMA[env]}.tmsis_fhdr_rec_elgblty" in sql
+    assert f"from {expected_elig_schema(env)}.tmsis_fhdr_rec_elgblty" in sql
 
 
-@pytest.mark.parametrize("env", [None, "prod", "val", "synth"])
+@pytest.mark.parametrize("env", [None, "prod", "prod_dc", "val", "synth"])
 def test_fetch_combined_list_reads_selected_catalog(env, monkeypatch):
     captured = []
 
@@ -180,7 +301,7 @@ def test_fetch_combined_list_reads_selected_catalog(env, monkeypatch):
     monkeypatch.setattr(SparkSession, "getActiveSession", staticmethod(lambda: FakeSpark()))
     runner_class("BSF")(*LEGACY_ARGS, run_environment=env).fetch_combined_list()
     assert len(captured) == 1
-    assert f"{EXPECTED_SCHEMA[env]}.tmsis_fhdr_rec_elgblty" in captured[0]
+    assert f"{expected_elig_schema(env)}.tmsis_fhdr_rec_elgblty" in captured[0]
 
 
 # ---------------------------------------------------------------- source guards
@@ -196,7 +317,7 @@ def _taf_sources():
 
 def test_no_hardcoded_source_catalog_outside_taf_source():
     """T-MSIS source catalogs must only be named in taf/TAF_Source.py."""
-    catalogs = [DEFAULT_TMSIS_SCHEMA.split(".")[0], *RUN_ENVIRONMENT_CATALOGS.values()]
+    catalogs = [DEFAULT_TMSIS_SCHEMA.split(".")[0], PROD_ELIGIBILITY_CATALOG, *RUN_ENVIRONMENT_CATALOGS.values()]
     offenders = [
         f"{path}:{i}"
         for path, text in _taf_sources() if not path.endswith("TAF_Source.py")

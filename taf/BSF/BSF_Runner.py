@@ -1,4 +1,5 @@
 from taf.TAF_Runner import TAF_Runner
+from taf.TAF_Source import PROD_ELIGIBILITY_CATALOG
 
 
 class BSF_Runner(TAF_Runner):
@@ -16,6 +17,9 @@ class BSF_Runner(TAF_Runner):
     """
 
     PERFORMANCE = 11
+
+    # BSF read prod T-MSIS eligibility data from this catalog before run_environment existed
+    PROD_TMSIS_CATALOG = PROD_ELIGIBILITY_CATALOG
 
     def __init__(self,
                  da_schema: str,

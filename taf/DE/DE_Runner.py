@@ -1,4 +1,5 @@
 from taf.TAF_Runner import TAF_Runner
+from taf.TAF_Source import PROD_ELIGIBILITY_CATALOG
 
 
 class DE_Runner(TAF_Runner):
@@ -9,6 +10,9 @@ class DE_Runner(TAF_Runner):
     """
 
     PERFORMANCE = 11
+
+    # DE read prod T-MSIS data from this catalog before run_environment existed
+    PROD_TMSIS_CATALOG = PROD_ELIGIBILITY_CATALOG
 
     def __init__(self,
                  da_schema: str,
