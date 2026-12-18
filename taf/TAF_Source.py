@@ -10,19 +10,19 @@ It does not change where TAF output is written (that is da_schema).
                                      file-header reads; RUN_ENVIRONMENT_CATALOGS["prod"] for the rest
     run_environment = "prod_dc"  -> dc_prod_data_sources_catalog for every runner including BSF and DE
                                      (community engagement data is not available in that catalog)
-    run_environment = "val"      -> "<val catalog>.tmsis" for every read
+    run_environment = "val"      -> "dc_val_data_sources_catalog.tmsis" for every read
     run_environment = "synth"    -> "<synth catalog>.tmsis" for every read
 """
 import re
 
 # prod:  production T-MSIS data
-# val:   non-production T-MSIS test data (full tmsis schema, incl. community engagement)
+# val:   VAL T-MSIS data (dc_val_data_sources_catalog; full tmsis schema, incl. community engagement)
 # synth: synthetic T-MSIS data; note tmsis_clm_dx_ip/lt/rx are absent so IP, LT and RX
 #        file types cannot run against this catalog
 RUN_ENVIRONMENT_CATALOGS = {
     "prod": "dc_prod_data_sources_catalog",
     "prod_dc": "dc_prod_data_sources_catalog",
-    "val": "dc_val_tmsis_ce_test_data_catalog",
+    "val": "dc_val_data_sources_catalog",
     "synth": "dc_val_taf_synth_catalog",
 }
 

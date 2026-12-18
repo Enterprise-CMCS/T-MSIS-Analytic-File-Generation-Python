@@ -57,7 +57,7 @@ EXPECTED_SCHEMA = {
     None: "dc_prod_data_sources_catalog.tmsis",
     "prod": "dc_prod_data_sources_catalog.tmsis",
     "prod_dc": "dc_prod_data_sources_catalog.tmsis",
-    "val": "dc_val_tmsis_ce_test_data_catalog.tmsis",
+    "val": "dc_val_data_sources_catalog.tmsis",
     "synth": "dc_val_taf_synth_catalog.tmsis",
 }
 
@@ -125,7 +125,7 @@ def test_catalog_map():
     assert RUN_ENVIRONMENT_CATALOGS == {
         "prod": "dc_prod_data_sources_catalog",
         "prod_dc": "dc_prod_data_sources_catalog",
-        "val": "dc_val_tmsis_ce_test_data_catalog",
+        "val": "dc_val_data_sources_catalog",
         "synth": "dc_val_taf_synth_catalog",
     }
 
