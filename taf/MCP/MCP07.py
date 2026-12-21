@@ -314,7 +314,9 @@ class MCP07(MCP):
                     O.OPRTG_AUTHRTY_1932A_1915K_ind,
                     O.OPRTG_AUTHRTY_1915BK_conc_ind,
                     O.OPRTG_AUTHRTY_1115_1915K_ind,
-                    A.acrdtn_jcaho
+                    A.acrdtn_jcaho,
+                    I.MC_PLAN_OTHR_ID_TYPE,
+                    I.MC_PLAN_OTHR_ID
                 from MC02_Main_CNST M
                 left join MC05_Operating_Authority_Mapped O
                     on { MCP.write_equalkeys(self, keyvars=self.srtlist, t1='M', t2='O') }
@@ -322,6 +324,8 @@ class MCP07(MCP):
                     on { MCP.write_equalkeys(self, keyvars=self.srtlist, t1='M', t2='E') }
                 left join MC07_Accreditation_Mapped A
                     on { MCP.write_equalkeys(self, keyvars=self.srtlist, t1='M', t2='A') }
+                left join MC10_Identifier I
+                    on { MCP.write_equalkeys(self, keyvars=self.srtlist, t1='M', t2='I') }
                 order by M.TMSIS_RUN_ID,
                         M.SUBMTG_STATE_CD,
                         mc_plan_id
@@ -440,6 +444,8 @@ class MCP07(MCP):
                             "OPRTG_AUTHRTY_1915BK_CONC_IND",
                             "OPRTG_AUTHRTY_1115_1915K_IND",
                             "ACRDTN_JCAHO",
+                            "MC_PLAN_OTHR_ID_TYPE",
+                            "MC_PLAN_OTHR_ID",
                         ]
 
         z = f"""
