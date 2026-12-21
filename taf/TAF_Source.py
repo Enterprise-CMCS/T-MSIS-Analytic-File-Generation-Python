@@ -4,32 +4,35 @@ Resolve where TAF reads T-MSIS input data from.
 The run_environment parameter selects the catalog for T-MSIS input tables.
 It does not change where TAF output is written (that is da_schema).
 
-    run_environment = None / ""  -> same as "prod" (unchanged behavior)
-    run_environment = "prod"     -> the production source each read used before this parameter existed:
-                                     PROD_ELIGIBILITY_CATALOG for BSF, DE and the shared eligibility
-                                     file-header reads; RUN_ENVIRONMENT_CATALOGS["prod"] for the rest
-    run_environment = "prod_dc"  -> dc_prod_data_sources_catalog for every runner including BSF and DE
-                                     (community engagement data is not available in that catalog)
-    run_environment = "val"      -> "dc_val_data_sources_catalog.tmsis" for every read
+    run_environment = None / ""  -> legacy behavior: PROD_ELIGIBILITY_CATALOG for BSF, DE and the
+                                     shared eligibility file-header reads;
+                                     RUN_ENVIRONMENT_CATALOGS["prod"] for all other runners.
+    run_environment = "prod"     -> dc_prod_data_sources_catalog for every runner including BSF
+                                     and DE. Note: TMSIS_CMNTY_ENGGMT_INFO may not exist in
+                                     dc_prod_data_sources_catalog; confirm before running BSF
+                                     with prod.
+    run_environment = "val"      -> "dc_val_data_sources_catalog.tmsis" for every read.
+                                     Note: TMSIS_CMNTY_ENGGMT_INFO is absent from this catalog;
+                                     BSF will fail.
     run_environment = "synth"    -> "<synth catalog>.tmsis" for every read
 """
 import re
 
-# prod:  production T-MSIS data
-# val:   VAL T-MSIS data (dc_val_data_sources_catalog; full tmsis schema, incl. community engagement)
+# prod:  production T-MSIS data (routes all runners including BSF and DE)
+# val:   VAL T-MSIS data; TMSIS_CMNTY_ENGGMT_INFO is absent — BSF will fail
 # synth: synthetic T-MSIS data; note tmsis_clm_dx_ip/lt/rx are absent so IP, LT and RX
 #        file types cannot run against this catalog
 RUN_ENVIRONMENT_CATALOGS = {
     "prod": "dc_prod_data_sources_catalog",
-    "prod_dc": "dc_prod_data_sources_catalog",
     "val": "dc_val_data_sources_catalog",
     "synth": "dc_val_taf_synth_catalog",
 }
 
-# Production eligibility source. Before run_environment existed, BSF (taf/BSF/ELG.py), DE (DE_Runner)
+# Legacy eligibility source. Before run_environment existed, BSF (taf/BSF/ELG.py), DE (DE_Runner)
 # and the shared eligibility file-header reads (TAF_Runner.fetch_combined_list / ssn_ind) read prod
 # T-MSIS data from this catalog, while every other file type read RUN_ENVIRONMENT_CATALOGS["prod"].
-# "prod" and the default keep that split so existing jobs read exactly what they read before.
+# Blank (None) keeps that split so existing jobs read exactly what they read before.
+# 'prod' ignores this and routes everything to RUN_ENVIRONMENT_CATALOGS["prod"].
 PROD_ELIGIBILITY_CATALOG = "dc_val_tmsis_pyspark_catalog"
 
 TMSIS_SCHEMA_NAME = "tmsis"
@@ -56,25 +59,20 @@ def resolve_run_environment(run_environment=None):
     return env
 
 
-def is_prod_dc(run_environment=None):
-    """Return True when run_environment is 'prod_dc' (routes all runners to dc_prod_data_sources_catalog)."""
-    return resolve_run_environment(run_environment) == "prod_dc"
-
-
 def resolve_tmsis_schema(run_environment=None, prod_catalog=None):
     """
     Return the '<catalog>.<schema>' prefix used to read T-MSIS input tables.
 
     prod_catalog: the catalog this read used in production before run_environment existed.
-        Applies when run_environment is empty or 'prod'. None means RUN_ENVIRONMENT_CATALOGS['prod'].
+        Only applies when run_environment is empty/None (preserves legacy per-runner behavior).
+        'prod' always routes to RUN_ENVIRONMENT_CATALOGS['prod'] regardless of prod_catalog.
     """
     env = resolve_run_environment(run_environment)
-    if env == "prod_dc":
-        # prod_dc bypasses per-runner prod catalogs and routes everything to dc_prod_data_sources_catalog
-        catalog = RUN_ENVIRONMENT_CATALOGS["prod"]
-    elif env is None or env == "prod":
+    if env is None:
+        # blank: preserve legacy per-runner catalog
         catalog = prod_catalog or RUN_ENVIRONMENT_CATALOGS["prod"]
     else:
+        # prod/val/synth: route everything to the same catalog; prod_catalog is ignored
         catalog = RUN_ENVIRONMENT_CATALOGS[env]
     if not _IDENTIFIER.match(catalog):
         raise ValueError(f"Configured catalog '{catalog}' for run_environment '{env}' is not a valid identifier.")
