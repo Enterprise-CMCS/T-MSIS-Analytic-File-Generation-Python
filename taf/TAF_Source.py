@@ -4,19 +4,20 @@ Resolve where TAF reads T-MSIS input data from.
 The run_environment parameter selects the catalog for T-MSIS input tables.
 It does not change where TAF output is written (that is da_schema).
 
-    run_environment = None / ""  -> legacy behavior: PROD_ELIGIBILITY_CATALOG for BSF, DE and the
-                                     shared eligibility file-header reads;
-                                     RUN_ENVIRONMENT_CATALOGS["prod"] for all other runners.
-    run_environment = "prod"     -> dc_prod_data_sources_catalog for every runner including BSF
-                                     and DE. Note: TMSIS_CMNTY_ENGGMT_INFO may not exist in
+    run_environment = None / ""  -> legacy behavior: dc_prod_data_sources_catalog for every runner,
+                                     including BSF, DE and the shared eligibility file-header reads
+                                     (what the taf-9.0, 9.1 and 10.0 wheels hardcoded).
+    run_environment = "prod"     -> dc_prod_data_sources_catalog for every runner (same as blank).
+                                     Note: not yet confirmed that TMSIS_CMNTY_ENGGMT_INFO exists in
                                      dc_prod_data_sources_catalog; confirm before running BSF
-                                     with prod.
+                                     with blank or prod.
     run_environment = "val"      -> "dc_val_data_sources_catalog.tmsis" for every read.
                                      Note: TMSIS_CMNTY_ENGGMT_INFO is absent from this catalog;
                                      BSF will fail.
     run_environment = "synth"    -> "<synth catalog>.tmsis" for every read
     run_environment = "pyspark"  -> "dc_val_tmsis_pyspark_catalog.tmsis" for every read.
-                                     The catalog BSF and DE read from in legacy/blank mode.
+                                     Has TMSIS_CMNTY_ENGGMT_INFO. Must be selected explicitly;
+                                     blank never routes here.
 """
 import re
 
@@ -24,7 +25,7 @@ import re
 # val:     VAL T-MSIS data; TMSIS_CMNTY_ENGGMT_INFO is absent — BSF will fail
 # synth:   synthetic T-MSIS data; note tmsis_clm_dx_ip/lt/rx are absent so IP, LT and RX
 #          file types cannot run against this catalog
-# pyspark: same catalog BSF and DE use in legacy/blank mode; has TMSIS_CMNTY_ENGGMT_INFO
+# pyspark: VAL pyspark T-MSIS catalog; has TMSIS_CMNTY_ENGGMT_INFO (explicit selection only)
 RUN_ENVIRONMENT_CATALOGS = {
     "prod": "dc_prod_data_sources_catalog",
     "val": "dc_val_data_sources_catalog",
@@ -32,12 +33,11 @@ RUN_ENVIRONMENT_CATALOGS = {
     "pyspark": "dc_val_tmsis_pyspark_catalog",
 }
 
-# Legacy eligibility source. Before run_environment existed, BSF (taf/BSF/ELG.py), DE (DE_Runner)
-# and the shared eligibility file-header reads (TAF_Runner.fetch_combined_list / ssn_ind) read prod
-# T-MSIS data from this catalog, while every other file type read RUN_ENVIRONMENT_CATALOGS["prod"].
-# Blank (None) keeps that split so existing jobs read exactly what they read before.
-# 'prod' ignores this and routes everything to RUN_ENVIRONMENT_CATALOGS["prod"].
-PROD_ELIGIBILITY_CATALOG = "dc_val_tmsis_pyspark_catalog"
+# Legacy eligibility source used by BSF (taf/BSF/ELG.py), DE (DE_Runner) and the shared eligibility
+# file-header reads (TAF_Runner.fetch_combined_list / ssn_ind) when run_environment is blank.
+# The taf-9.0, 9.1 and 10.0 wheels hardcoded dc_prod_data_sources_catalog.tmsis for these reads,
+# the same catalog every other runner used, so there is no BSF/DE split: blank reads prod for all.
+PROD_ELIGIBILITY_CATALOG = RUN_ENVIRONMENT_CATALOGS["prod"]
 
 TMSIS_SCHEMA_NAME = "tmsis"
 

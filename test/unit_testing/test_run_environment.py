@@ -11,6 +11,7 @@ import inspect
 import os
 import re
 import sys
+import zipfile
 
 import pytest
 
@@ -63,9 +64,11 @@ EXPECTED_SCHEMA = {
 # Catalog each runner read prod T-MSIS data from in the taf-10.0 wheel before run_environment existed
 # (hardcoded there: BSF in taf/BSF/ELG.py, DE in DE_Runner; the claims, MCP and PRV runners elsewhere).
 # APL, APR and UP read no T-MSIS tables directly.
+# Verified against the taf-9.0, 9.1 and 10.0 wheels: every runner, BSF and DE included, read prod.
+LEGACY_WHEEL = "/Volumes/dc_val_data_sources_catalog/taf_python/taf_package_volume_val/taf-10.0-py3-none-any.whl"
 LEGACY_PROD_CATALOG = {
-    "BSF": "dc_val_tmsis_pyspark_catalog",
-    "DE": "dc_val_tmsis_pyspark_catalog",
+    "BSF": "dc_prod_data_sources_catalog",
+    "DE": "dc_prod_data_sources_catalog",
     "FTX": "dc_prod_data_sources_catalog",
     "IP": "dc_prod_data_sources_catalog",
     "LT": "dc_prod_data_sources_catalog",
@@ -76,7 +79,7 @@ LEGACY_PROD_CATALOG = {
 }
 
 # The shared eligibility file-header reads (TAF_Runner.fetch_combined_list / ssn_ind) used this catalog
-LEGACY_ELIG_CATALOG = "dc_val_tmsis_pyspark_catalog"
+LEGACY_ELIG_CATALOG = "dc_prod_data_sources_catalog"
 
 
 def expected_schema(file_type, env_key):
@@ -135,13 +138,31 @@ def test_blank_and_prod_resolve_identically_without_prod_catalog():
 
 def test_blank_respects_prod_catalog_but_prod_ignores_it():
     """blank uses the prod_catalog arg; 'prod' always routes to dc_prod_data_sources_catalog."""
-    assert resolve_tmsis_schema(None, PROD_ELIGIBILITY_CATALOG) == "dc_val_tmsis_pyspark_catalog.tmsis"
+    assert resolve_tmsis_schema(None, PROD_ELIGIBILITY_CATALOG) == "dc_prod_data_sources_catalog.tmsis"
     assert resolve_tmsis_schema("prod", PROD_ELIGIBILITY_CATALOG) == "dc_prod_data_sources_catalog.tmsis"
+    assert resolve_tmsis_schema(None, "dc_val_tmsis_pyspark_catalog") == "dc_val_tmsis_pyspark_catalog.tmsis"
+    assert resolve_tmsis_schema("prod", "dc_val_tmsis_pyspark_catalog") == "dc_prod_data_sources_catalog.tmsis"
 
 
 def test_eligibility_catalog_matches_legacy_source():
-    assert PROD_ELIGIBILITY_CATALOG == LEGACY_ELIG_CATALOG
-    assert DEFAULT_ELIGIBILITY_TMSIS_SCHEMA == "dc_val_tmsis_pyspark_catalog.tmsis"
+    assert PROD_ELIGIBILITY_CATALOG == LEGACY_ELIG_CATALOG == RUN_ENVIRONMENT_CATALOGS["prod"]
+    assert DEFAULT_ELIGIBILITY_TMSIS_SCHEMA == "dc_prod_data_sources_catalog.tmsis"
+
+
+@pytest.mark.parametrize("path,expected_catalog", [
+    ("taf/BSF/ELG.py", LEGACY_PROD_CATALOG["BSF"]),
+    ("taf/DE/DE_Runner.py", LEGACY_PROD_CATALOG["DE"]),
+    ("taf/TAF_Runner.py", LEGACY_ELIG_CATALOG),
+])
+def test_legacy_catalogs_match_taf_10_wheel(path, expected_catalog):
+    """The legacy expectations above must match what the pre-MDA-3053 taf-10.0 wheel actually hardcoded."""
+    if not os.path.exists(LEGACY_WHEEL):
+        pytest.skip(f"legacy wheel not reachable: {LEGACY_WHEEL}")
+    with zipfile.ZipFile(LEGACY_WHEEL) as z:
+        text = z.read(path).decode("utf-8")
+    # case-insensitive: the legacy DE_Runner writes "dc_prod_data_sources_catalog.TMSIS"
+    catalogs = {c.lower() for c in re.findall(r"\b(dc_[a-z0-9_]+_catalog)\.tmsis\b", text, re.IGNORECASE)}
+    assert catalogs == {expected_catalog}, f"{path} in legacy wheel reads {catalogs}"
 
 
 @pytest.mark.parametrize("env", [None, ""])
@@ -202,12 +223,13 @@ def test_prod_routes_all_runners_to_prod_data_sources():
         )
 
 
-def test_prod_differs_from_blank_for_bsf_and_de():
-    """prod and blank must differ for BSF and DE (which use the pyspark catalog when blank)."""
+def test_prod_matches_blank_for_bsf_and_de():
+    """blank and prod both read dc_prod_data_sources_catalog for BSF and DE (no legacy split)."""
     for file_type in ("BSF", "DE"):
         blank_runner = runner_class(file_type)(*LEGACY_ARGS, 0)
         prod_runner = runner_class(file_type)(*LEGACY_ARGS, 0, run_environment="prod")
-        assert blank_runner.TMSIS_SCHEMA == "dc_val_tmsis_pyspark_catalog.tmsis"
+        assert blank_runner.TMSIS_SCHEMA == "dc_prod_data_sources_catalog.tmsis"
+        assert blank_runner.TMSIS_ELIG_SCHEMA == "dc_prod_data_sources_catalog.tmsis"
         assert prod_runner.TMSIS_SCHEMA == "dc_prod_data_sources_catalog.tmsis"
 
 
